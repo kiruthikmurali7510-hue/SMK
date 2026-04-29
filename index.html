@@ -3061,6 +3061,13 @@
                         <li><span>Wires</span> <span>2x</span></li>
                     </ul>
                 </div>
+                <div class="price-setting" style="margin-top: 8px; margin-bottom: 16px;">
+                    <label style="font-size: 0.9rem; font-weight: 700; color: #5b21b6; display: block; margin-bottom: 6px;">Auto-Sell Price ($)</label>
+                    <div class="price-input-group" style="background: #fdf2f8; border: 2px solid #fbcfe8; border-radius: 12px; padding: 0 12px; display: flex; align-items: center;">
+                        <span style="font-weight: 800; color: #be185d; margin-right: 4px;">$</span>
+                        <input type="number" id="autoSellingPrice" value="1200" style="padding: 12px 0; border: none; outline: none; width: 100%; font-weight: 700; background: transparent; color: #9d174d;">
+                    </div>
+                </div>
                 <div class="production-status" id="productionStatusText">Idle</div>
                 <div class="progress-container">
                     <div id="totalProductionProgress" class="progress-bar" style="width: 0%"></div>
@@ -3117,26 +3124,15 @@
         <div class="market-container">
             <div class="market-header">
                 <div class="market-title">🏛️ Global Market</div>
-                <div class="market-subtitle">List and sell your produced goods</div>
+                <div class="market-subtitle">Monitor the live economy and your active listings</div>
             </div>
 
-            <div class="market-content">
-                <!-- Inventory Section -->
-                <div class="market-section">
-                    <div class="market-section-header">
-                        <span>📦 Finished Goods Inventory</span>
-                        <small>Items ready to be listed</small>
-                    </div>
-                    <div class="market-grid" id="marketInventory">
-                        <!-- Inventory items will be injected here -->
-                    </div>
-                </div>
-
+            <div class="market-content" style="grid-template-columns: 1fr;">
                 <!-- Active Listings Section -->
                 <div class="market-section">
                     <div class="market-section-header">
-                        <span>🏷️ Active Listings</span>
-                        <small>Your items currently on the market</small>
+                        <span>🏷️ Market Activity</span>
+                        <small>Live view of all listings on the market</small>
                     </div>
                     <div class="listings-table-container">
                         <table class="listings-table">
@@ -4783,7 +4779,28 @@
             isProducingSmartphone = false;
             if (bar) bar.style.width = '0%';
             showNotification('📱 Produced 1 Smartphone!', true);
-            renderMarketInventory();
+            
+            // AUTOMATED AUTO-SELL PIPELINE
+            const sellingPrice = parseInt(document.getElementById('autoSellingPrice').value) || 1200;
+            const recipe = RECIPES[0];
+            
+            if (isConnected) {
+                // Remove from local inventory to list on market
+                finishedGoods.smartphone--;
+                
+                const listing = {
+                    recipeId: recipe.id,
+                    name: recipe.name,
+                    icon: recipe.icon,
+                    qty: 1,
+                    price: sellingPrice,
+                    status: 'Listed'
+                };
+
+                // Emit to server for listing
+                socket.emit('market:list', listing);
+                showNotification(`🚀 Auto-Listed Smartphone at $${sellingPrice}`, true);
+            }
 
             // Continue loop
             if (!isAutoProducing) {
