@@ -3813,7 +3813,7 @@
             if (!gameTimeInterval) {
                 startGameTime();
                 updateWorkerUI();
-                renderMarketInventory();
+                updateWarehouseStockUI();
                 renderMarketListings();
                 showNotification(`🏢 Welcome to your factory, ${playerNameValue}!`, true);
             }
@@ -3910,27 +3910,6 @@
                 if (totalWages > 0) {
                     showNotification(`💰 Paid $${totalWages} in wages`, false);
                 }
-            }
-        }
-
-        // Generate available workers
-        function generateWorkers() {
-            const workerNames = ['Alex', 'Sam', 'Jordan', 'Taylor', 'Casey', 'Morgan', 'Riley', 'Quinn'];
-            const workerEmojis = ['👨‍🔧', '👩‍🔧', '👨‍💼', '👩‍💼', '👨‍🏭', '👩‍🏭', '👨‍⚕️', '👩‍⚕️'];
-
-            workers = workerNames.map((name, index) => ({
-                id: `worker_${index}`,
-                name: name,
-                emoji: workerEmojis[index],
-                hired: false,
-                assignedTo: null
-            }));
-
-            renderAvailableWorkers();
-            // Do not render raw materials initially, wait for recipe selection
-            const rawMaterialsContainer = document.getElementById('rawMaterialsList');
-            if (rawMaterialsContainer) {
-                rawMaterialsContainer.innerHTML = '<div style="text-align: center; color: #94a3b8; padding: 20px;">Select a recipe to view required materials</div>';
             }
         }
 
@@ -4345,12 +4324,33 @@
             workshop.producing = false;
             workshop.progress = 0;
 
+            // AUTOMATED AUTO-SELL PIPELINE
+            const sellingPriceInput = document.getElementById('autoSellingPrice');
+            const sellingPrice = sellingPriceInput ? parseInt(sellingPriceInput.value) : (recipe.sellPrice || 1200);
+            
+            if (isConnected) {
+                // Remove from local inventory to list on market
+                finishedGoods[recipe.id]--;
+                
+                const listing = {
+                    recipeId: recipe.id,
+                    name: recipe.name,
+                    icon: recipe.icon,
+                    qty: 1,
+                    price: sellingPrice,
+                    status: 'Listed'
+                };
+
+                // Emit to server for listing
+                socket.emit('market:list', listing);
+                showNotification(`🚀 Auto-Listed ${recipe.name} at $${sellingPrice}`, true);
+            }
+
             if (!workshop.isAutomating) {
-                showNotification(`📦 ${recipe.name} produced and stored in Warehouse!`, true);
+                showNotification(`📦 ${recipe.name} produced and auto-listed!`, true);
             }
             renderWarehouseInventory();
             updateProductionSidebar();
-            if (activeView === 'market') renderMarketInventory();
 
             // Handle Automation Loop
             if (workshop.isAutomating) {
@@ -4463,6 +4463,27 @@
                     showNotification('⚠️ Please enter a valid quantity', false);
                     return;
                 }
+            }
+
+            // AUTO-SELL EXISTING STOCK
+            const sellingPriceInput = document.getElementById('autoSellingPrice');
+            const sellingPrice = sellingPriceInput ? parseInt(sellingPriceInput.value) : (workshop.recipe.sellPrice || 1200);
+            const recipe = workshop.recipe;
+
+            if (finishedGoods[recipe.id] > 0 && isConnected) {
+                const qty = finishedGoods[recipe.id];
+                finishedGoods[recipe.id] = 0;
+                
+                const listing = {
+                    recipeId: recipe.id,
+                    name: recipe.name,
+                    icon: recipe.icon,
+                    qty: qty,
+                    price: sellingPrice,
+                    status: 'Listed'
+                };
+                socket.emit('market:list', listing);
+                showNotification(`🚀 Auto-Listed ${qty} existing ${recipe.name}s`, true);
             }
 
             // Trigger first production if not already producing to validate setup
@@ -4697,6 +4718,25 @@
             if (warehouseWorkers === 0) {
                 showNotification('❌ No workers in warehouse to supply materials!', false);
                 return;
+            }
+
+            // AUTO-SELL EXISTING STOCK
+            const sellingPrice = parseInt(document.getElementById('autoSellingPrice').value) || 1200;
+            const recipe = RECIPES[0];
+            if (finishedGoods[recipe.id] > 0 && isConnected) {
+                const qty = finishedGoods[recipe.id];
+                finishedGoods[recipe.id] = 0;
+                
+                const listing = {
+                    recipeId: recipe.id,
+                    name: recipe.name,
+                    icon: recipe.icon,
+                    qty: qty,
+                    price: sellingPrice,
+                    status: 'Listed'
+                };
+                socket.emit('market:list', listing);
+                showNotification(`🚀 Auto-Listed ${qty} existing ${recipe.name}s`, true);
             }
             
             isAutoProducing = true;
@@ -5007,79 +5047,7 @@
                 marketView.classList.add('active');
                 if (dashboard) dashboard.style.display = 'none';
 
-                renderMarketInventory();
                 renderMarketListings();
-            }
-        }
-
-        function renderMarketInventory() {
-            const container = document.getElementById('marketInventory');
-            if (!container) return;
-            container.innerHTML = '';
-
-            let totalItems = 0;
-            RECIPES.forEach(recipe => {
-                const count = finishedGoods[recipe.id] || 0;
-                if (count > 0) {
-                    totalItems++;
-                    const card = document.createElement('div');
-                    card.className = `market-card`;
-                    card.innerHTML = `
-                        <div class="market-card-icon">${recipe.icon}</div>
-                        <div class="market-card-info">
-                            <div class="market-card-name">${recipe.name}</div>
-                            <div class="market-card-count">Stock: <strong>${count}</strong></div>
-                        </div>
-                        <div class="market-card-controls">
-                            <input type="number" id="qty-${recipe.id}" min="1" max="${count}" value="${count}" class="market-input" style="width: 70px;">
-                            <div class="price-input-group">
-                                <span>$</span>
-                                <input type="number" id="price-${recipe.id}" value="${Math.round(recipe.sellPrice * 1.2)}">
-                            </div>
-                            <button class="list-btn" onclick="listOnMarket('${recipe.id}')">List Item</button>
-                        </div>
-                    `;
-                    container.appendChild(card);
-                }
-            });
-
-            if (totalItems === 0) {
-                container.innerHTML = '<div style="grid-column: span 3; text-align: center; padding: 40px; color: #94a3b8;">No finished goods in Warehouse</div>';
-            }
-        }
-
-        function listOnMarket(recipeId) {
-            if (!isConnected) {
-                showNotification('⚠️ Not connected to marketplace', false);
-                return;
-            }
-
-            const qtyInput = document.getElementById(`qty-${recipeId}`);
-            const priceInput = document.getElementById(`price-${recipeId}`);
-            const qty = parseInt(qtyInput.value);
-            const price = parseInt(priceInput.value);
-            const recipe = RECIPES.find(r => r.id === recipeId);
-
-            if (qty > 0 && qty <= finishedGoods[recipeId] && price > 0) {
-                finishedGoods[recipeId] -= qty;
-
-                const listing = {
-                    recipeId: recipeId,
-                    name: recipe.name,
-                    icon: recipe.icon,
-                    qty: qty,
-                    price: price,
-                    status: 'Listed'
-                };
-
-                // Emit to server
-                socket.emit('market:list', listing);
-
-                showNotification(`🏷️ Listed ${qty} ${recipe.name} at $${price}/ea`, true);
-                renderMarketInventory();
-                renderWarehouseInventory(); // Update dashboard too
-            } else {
-                showNotification('⚠️ Invalid quantity or price', false);
             }
         }
 
@@ -5250,7 +5218,7 @@
                 socket.emit('market:cancel', id);
 
                 showNotification('✅ Items returned to inventory', true);
-                renderMarketInventory();
+                updateWarehouseStockUI();
             } else {
                 showNotification('⚠️ You can only take back your own listings', false);
             }
@@ -5264,9 +5232,6 @@
             // Start game time
             startGameTime();
             updateGameTimeDisplay();
-
-            // Generate workers
-            generateWorkers();
 
             // Initial money display
             updateMoneyDisplay();
